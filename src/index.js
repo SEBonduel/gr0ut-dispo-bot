@@ -56,16 +56,46 @@ function dispoButtons(dateKey) {
   }];
 }
 
-function dispoContent(tally) {
-  const names = (o) => Object.values(o || {}).map(esc);
-  const lines = ["@everyone",
-                 "🎯 **Jeux de guerre demain soir (samedi, 22h)** - Renseigne ta dispo", ""];
-  for (const [k, label] of Object.entries(BUCKETS)) {
-    const n = names(tally[k]);
-    lines.push(`${label} (${n.length}) :`, n.length ? n.join(", ") : "-", "");
+// Les listes vont dans des embeds (un par réponse) : le texte d'un message est limité à
+// 2000 caractères, dépassés dès ~85 réponses, et Discord refusait alors chaque clic
+// ("Échec de l'interaction"). Un embed accepte 4096 caractères, 6000 pour le message.
+const BUCKET_COLORS = { present: 0x2ecc71, absent: 0xe74c3c, maybe: 0x95a5a6 };
+const DISPO_FOOTER = "Clique sur un bouton (tu peux changer d'avis à tout moment).";
+const LIST_BUDGET = 5400;  // total des trois listes, marge sous la limite de 6000
+const LIST_MAX = 4000;     // une liste, marge sous la limite de 4096
+
+/** Liste "a, b, c" tenue dans max caractères ; au-delà : "... et N autres". */
+function fitNames(names, max) {
+  const full = names.join(", ");
+  if (full.length <= max) return full || "-";
+  let out = "", shown = 0;
+  for (const n of names) {
+    const next = out ? `${out}, ${n}` : n;
+    if (next.length > max - 20) break;
+    out = next; shown++;
   }
-  lines.push("_Clique sur un bouton (tu peux changer d'avis à tout moment)._");
-  return lines.join("\n");
+  return `${out}${out ? ", " : ""}... et ${names.length - shown} autres`;
+}
+
+/** Message complet du sondage : annonce, un embed par réponse, boutons. */
+function dispoMessage(tally, dateKey) {
+  const keys = Object.keys(BUCKETS);
+  const lists = keys.map((k) => Object.values(tally[k] || {}).map(esc));
+  // Partage du budget : chaque liste a sa taille si tout tient, sinon on plafonne les
+  // plus longues au même niveau (les courtes restent entières).
+  const limits = lists.map((l) => Math.min(l.join(", ").length, LIST_MAX));
+  let cap = LIST_MAX;
+  while (limits.reduce((a, b) => a + Math.min(b, cap), 0) > LIST_BUDGET) cap -= 50;
+  return {
+    content: "@everyone\n🎯 **Jeux de guerre demain soir (samedi, 22h)** - Renseigne ta dispo",
+    embeds: keys.map((k, i) => ({
+      title: `${BUCKETS[k]} (${lists[i].length})`,
+      description: fitNames(lists[i], Math.min(limits[i], cap)),
+      color: BUCKET_COLORS[k],
+      ...(i === keys.length - 1 ? { footer: { text: DISPO_FOOTER } } : {}),
+    })),
+    components: dispoButtons(dateKey),
+  };
 }
 
 async function sendDispoPoll(env, dateKey, silent = false) {
@@ -83,8 +113,7 @@ async function sendDispoPoll(env, dateKey, silent = false) {
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        content: dispoContent(tally),
-        components: dispoButtons(dateKey),
+        ...dispoMessage(tally, dateKey),
         // ping @everyone une fois à la publication (sauf test en mode silencieux)
         allowed_mentions: { parse: silent ? [] : ["everyone"] },
       }),
@@ -133,8 +162,7 @@ async function handleDispoClick(interaction, env, id) {
   return json({
     type: InteractionResponseType.UPDATE_MESSAGE,
     data: {
-      content: dispoContent(tally),
-      components: dispoButtons(dateKey),
+      ...dispoMessage(tally, dateKey),
       allowed_mentions: { parse: [] },  // édition : garde le texte @everyone mais NE re-ping personne
     },
   });
@@ -372,8 +400,7 @@ async function handleInteraction(interaction, env, ctx, origin) {
       return json({
         type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
         data: {
-          content: dispoContent(tally),
-          components: dispoButtons(dateKey),
+          ...dispoMessage(tally, dateKey),
           allowed_mentions: { parse: ["everyone"] },
         },
       });

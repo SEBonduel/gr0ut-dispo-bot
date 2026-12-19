@@ -92,6 +92,12 @@ Un rôle ajouté à `OFFICER_ROLE_IDS` reçoit de même l'accès aux salons exis
 Le bouton apparaît sur le panneau au clic suivant. Le panneau tient 4 lignes de 5 LU,
 chaque section commençant sur une nouvelle ligne.
 
+Fin de saison : les rôles et salons des LU sont supprimés une fois les Manœuvres
+terminées (fait le 30/11/2026 pour la saison de novembre 2026). On garde la catégorie,
+`📋𝐑𝐨̂𝐥𝐞𝐬-𝐋𝐔` (le panneau est remplacé par un message de fin, sans boutons), le rôle
+Remplaçant (vidé) et ses deux salons, et on vide `LU_ROLE_IDS`. À la saison suivante, on
+reprend à l'étape 1 avec les nouvelles LU.
+
 ## Annonces des lives Twitch (salon Stream)
 
 Remplace Streamcord : chaque streamer inscrit lui-même sa chaîne, et le bot poste une
@@ -131,6 +137,80 @@ Mise en place :
    done
    ```
 3. `npx wrangler deploy`, puis `node --env-file=.dev.vars src/register.js`.
+
+## Chatbot FAQ (salon 🤖Chatbot)
+
+Les membres posent leurs questions au bot, qui répond avec la FAQ écrite par les admins.
+S'il n'a pas la réponse, il prévient les admins, et leur réponse peut enrichir la FAQ.
+
+- **Côté membre** : 🤖Chatbot est en lecture seule, avec un seul panneau et deux boutons.
+  **Poser une question** ouvre une fenêtre de saisie ; la réponse n'est visible que par le
+  membre, avec deux boutons **Ça répond à ma question** / **Pas vraiment**.
+  **Mes réponses** montre au membre seul les réponses des admins des 6 dernières heures.
+- **Pas de réponse** (ou **Pas vraiment**) : la question arrive dans
+  `✪-Questions-Chatbot` (Le Mess), sans mention pour éviter une avalanche de pings
+  (`CHATBOT_PING` vide ; mettre l'id d'un rôle pour le pinguer à chaque question).
+  **Rappel hebdo** : le vendredi à 10h (même cron que le sondage), s'il reste des cartes
+  pas traitées (boutons encore là), le bot pingue `CHATBOT_REMINDER_PING` (*Admin discord*)
+  avec la liste et un lien vers chaque carte. Rien en attente : pas de message.
+  Boutons **Répondre + ajouter à la FAQ**, **Répondre sans l'ajouter** et **Ignorer**. La
+  réponse de l'admin part en **message privé** au membre et reste 6 h derrière **Mes
+  réponses** (si ses MP sont fermés, la carte admin le signale). Rien n'est posté dans
+  🤖Chatbot, pour que le salon ne se remplisse pas.
+- **Anti-spam** (par membre, les admins n'ont pas de limite) : 3 questions par minute
+  (`CHATBOT_MAX_PER_MINUTE`), 15 par heure (`CHATBOT_MAX_PER_HOUR`), et 3 questions
+  envoyées aux admins par heure (`CHATBOT_MAX_TO_ADMINS_PER_HOUR`). Une même question
+  n'est jamais renvoyée aux admins dans l'heure. Au-delà, le bouton dit combien de temps
+  attendre au lieu d'ouvrir la fenêtre. `"0"` = pas de limite. Si le stockage ne répond
+  pas, personne n'est bloqué.
+- **Commandes (Administrateur)** : `/faq ajouter`, `/faq liste`, `/faq modifier numero`,
+  `/faq supprimer numero`, `/faq tester question` (montre ce que le bot répondrait, sans
+  prévenir personne), `/panneau-chatbot` (poste le panneau dans le salon courant).
+
+Le bot ne rédige rien : il renvoie la réponse telle que les admins l'ont écrite. La
+recherche utilise l'IA gratuite de Cloudflare (Workers AI, quota de 10 000 « neurons » par
+jour, soit plusieurs centaines de questions) :
+
+1. `bge-m3` compare le sens de la question à chaque fiche (question + réponse) et garde
+   les 6 plus proches ;
+2. `mistral-small-3.1-24b-instruct` lit ces fiches et dit laquelle répond vraiment, ou
+   aucune.
+
+Si l'IA est indisponible (quota épuisé...), le bot se contente de la ressemblance
+(`CHATBOT_THRESHOLD`, 0,6) et transmet aux admins en cas de doute. La FAQ est dans la clé
+KV `faq`.
+
+Mise en place (déjà faite) :
+
+1. Salons : `node --env-file=.dev.vars src/setup-chatbot.js` crée 🤖Chatbot (Textuels
+   GR0UT, lecture seule) et ✪-Questions-Chatbot (Le Mess), cachés à @everyone (seuls les
+   rôles Administrateur les voient), puis remplit `CHATBOT_CHANNEL_ID` et
+   `CHATBOT_ADMIN_CHANNEL_ID` dans `wrangler.toml`.
+2. `npx wrangler deploy`, `node --env-file=.dev.vars src/register.js`, puis
+   `/panneau-chatbot` dans 🤖Chatbot (et épingle le message).
+
+**Ouvert aux joueurs du clan depuis le 24/11/2026** : *Voir le salon* et *Voir les anciens
+messages* sont donnés aux 15 rôles du clan (les mêmes que `MEMBER_ROLE_IDS` et
+`STREAM_ROLE_IDS` : officiers, Strateur, Recruteur, GROUT CW, Soldats GR0UT / GR0VT /
+GR0UF / GR0WT). AMI, Légionnaires, Invités, etc. ne le voient pas. Le salon reste en lecture seule
+(seuls les rôles Administrateur peuvent y écrire) : les membres n'ont que les boutons.
+Pour ouvrir à un autre rôle, donne-lui ces deux mêmes droits dans les paramètres du salon.
+
+**Importer une liste de questions-réponses** d'un coup, depuis un fichier texte :
+
+```text
+Q: Quand ont lieu les Jeux de guerre ?
+R: Le samedi à 22h. Le sondage de dispo est posté le vendredi à 10h.
+
+Q: Comment rejoindre le clan ?
+R: Va dans le salon Postuler...
+(la réponse peut tenir sur plusieurs lignes)
+```
+
+```bash
+node src/faq-import.js questions.txt              # ajoute à la FAQ
+node src/faq-import.js questions.txt --remplacer  # remplace toute la FAQ
+```
 
 ## Notes
 

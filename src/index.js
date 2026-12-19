@@ -15,13 +15,17 @@
  * boutons) et route POST /twitch : annonces des lives Twitch dans le salon Stream
  * (voir src/stream.js).
  *
+ * Commandes /faq et /panneau-chatbot : chatbot FAQ du salon 🤖Chatbot, avec renvoi aux
+ * admins des questions sans réponse (voir src/faq.js).
+ *
  * Secrets (wrangler secret put ...):
  *   DISCORD_PUBLIC_KEY, DISCORD_TOKEN, TEST_KEY,
  *   TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, TWITCH_EVENTSUB_SECRET
  * Vars (wrangler.toml): DISCORD_APP_ID, DISPO_CHANNEL_ID, LU_ROLE_IDS, LU_GROUPS,
  *   LU_SUB_ROLE_ID, LU_SUB_CHANNEL_IDS, LU_CONTACT, STREAM_CHANNEL_ID, STREAM_PING,
- *   STREAM_ROLE_IDS, STREAMER_ROLE_ID
- * Binding KV : DISPO
+ *   STREAM_ROLE_IDS, STREAMER_ROLE_ID, CHATBOT_CHANNEL_ID, CHATBOT_ADMIN_CHANNEL_ID,
+ *   CHATBOT_PING, CHATBOT_THRESHOLD, SAS_* (sas d'entrée, src/sas.js)
+ * Bindings : KV DISPO, Workers AI AI
  */
 
 import {
@@ -31,6 +35,8 @@ import {
 } from "discord-interactions";
 import { luAnnouncement } from "./lu-annonce.js";
 import { STREAM_COMMANDS, streamCommand, streamComponent, handleTwitchWebhook } from "./stream.js";
+import { FAQ_COMMANDS, faqCommand, faqComponent, maybeRemindPending } from "./faq.js";
+import { sasComponent } from "./sas.js";
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -392,6 +398,10 @@ async function handleInteraction(interaction, env, ctx, origin) {
     if (STREAM_COMMANDS.has(interaction.data?.name)) {
       return streamCommand(interaction, env, ctx, origin);
     }
+    // Commandes /faq et /panneau-chatbot : chatbot FAQ (src/faq.js).
+    if (FAQ_COMMANDS.has(interaction.data?.name)) {
+      return faqCommand(interaction, env, ctx);
+    }
     // Commande /sondage : poste un sondage de dispo à la demande.
     if (interaction.data?.name === "sondage") {
       const dateKey = interaction.id; // identifiant unique de ce sondage
@@ -419,6 +429,17 @@ async function handleInteraction(interaction, env, ctx, origin) {
   if ((interaction.type === InteractionType.MESSAGE_COMPONENT || interaction.type === 5) &&
       (interaction.data?.custom_id || "").startsWith("stream:")) {
     return streamComponent(interaction, env, ctx, origin);
+  }
+  // Chatbot FAQ : bouton "Poser une question", avis sur la réponse, réponses des admins.
+  if ((interaction.type === InteractionType.MESSAGE_COMPONENT || interaction.type === 5) &&
+      (interaction.data?.custom_id || "").startsWith("faq:")) {
+    return faqComponent(interaction, env, ctx);
+  }
+
+  // Sas d'entrée : boutons Postuler / Légionnaire, fenêtre de saisie, décision du recruteur.
+  if ((interaction.type === InteractionType.MESSAGE_COMPONENT || interaction.type === 5) &&
+      (interaction.data?.custom_id || "").startsWith("sas:")) {
+    return sasComponent(interaction, env);
   }
 
   if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
@@ -466,5 +487,7 @@ export default {
         JSON.stringify({ at: new Date().toISOString(), cron: event.cron }));
     } catch (e) { /* ne doit jamais bloquer l'envoi */ }
     await maybeSendDispoPoll(env);
+    // Même créneau : rappel aux admins des questions du chatbot restées sans réponse.
+    try { await maybeRemindPending(env); } catch (e) { /* ne doit pas gêner le sondage */ }
   },
 };

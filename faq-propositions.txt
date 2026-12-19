@@ -1,0 +1,9 @@
+Questions de la FAQ du chatbot GR0UT encore sans réponse.
+
+Les 16 fiches déjà rédigées ont été importées le 24/11/2026 (n°8 à n°23), puis tes réponses (n°24 à n°34).
+Réponds directement à Claude une par une, ou complète les lignes "R:" ici puis
+importe le fichier : une fiche sans réponse est ignorée à l'import.
+
+Import (depuis le dossier gr0ut-dispo-bot) :
+  node src/faq-import.js faq-propositions.txt
+Les fiches s'ajoutent à la FAQ actuelle : ne lance l'import qu'une fois.

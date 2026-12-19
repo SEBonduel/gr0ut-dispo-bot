@@ -1,7 +1,7 @@
 /**
  * Enregistre les commandes slash (globales) auprès de Discord : /sondage, /panneau-lu,
- * /stream-ajouter, /stream-retirer, /stream-liste, /panneau-stream.
- * Usage : DISCORD_APP_ID=... DISCORD_TOKEN=... node src/register.js
+ * /stream-ajouter, /stream-retirer, /stream-liste, /panneau-stream, /faq, /panneau-chatbot.
+ * Usage : node --env-file=.dev.vars src/register.js
  * (commande globale : propagation jusqu'à ~1h ; relancer si on change la définition)
  */
 const APP_ID = process.env.DISCORD_APP_ID;
@@ -54,6 +54,34 @@ const commands = [
     description: "Poste dans ce salon le panneau à boutons des annonces Twitch",
     type: 1,
     default_member_permissions: "268435456",  // "Gérer les rôles" : officiers seulement
+    contexts: [0],
+  },
+  // Chatbot FAQ du salon 🤖Chatbot (src/faq.js) : admins seulement
+  {
+    name: "faq",
+    description: "Gère la FAQ du chatbot",
+    type: 1,
+    default_member_permissions: "8",  // Administrateur
+    contexts: [0],
+    options: [
+      { type: 1, name: "ajouter", description: "Ajoute une question et sa réponse à la FAQ" },
+      { type: 1, name: "liste", description: "Liste les questions de la FAQ avec leur numéro" },
+      { type: 1, name: "modifier", description: "Modifie une question ou sa réponse",
+        options: [{ type: 4, name: "numero", description: "Numéro de la question (voir /faq liste)",
+          required: true, min_value: 1 }] },
+      { type: 1, name: "supprimer", description: "Supprime une question de la FAQ",
+        options: [{ type: 4, name: "numero", description: "Numéro de la question (voir /faq liste)",
+          required: true, min_value: 1 }] },
+      { type: 1, name: "tester", description: "Montre ce que le bot répondrait, sans prévenir personne",
+        options: [{ type: 3, name: "question", description: "La question à tester",
+          required: true, max_length: 500 }] },
+    ],
+  },
+  {
+    name: "panneau-chatbot",
+    description: "Poste dans ce salon le panneau « Poser une question » du chatbot",
+    type: 1,
+    default_member_permissions: "8",  // Administrateur
     contexts: [0],
   },
 ];

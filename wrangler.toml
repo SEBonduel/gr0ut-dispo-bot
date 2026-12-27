@@ -15,11 +15,13 @@ id = "f6885653ef7c4566b6d5576b617a3793"
 [ai]
 binding = "AI"
 
-# Vendredi 08:00 ET 09:00 UTC (1 seul cron) = 10h Paris été/hiver. Le code ne poste qu'à 10h
-# Paris, une seule fois (verrou KV).
-# Attention : chez Cloudflare le jour 1 = dimanche (donc "5" = jeudi !). On écrit FRI.
+# Tous les jours 08:00 ET 09:00 UTC (1 seul cron) = 10h Paris été/hiver.
+# - Sondage de dispo et rappel du chatbot : le code ne poste que le vendredi à 10h Paris,
+#   une seule fois (verrou KV).
+# - Pseudos (src/pseudos.js) : synchro aux deux ticks, rapport le lundi à 10h Paris.
+# Le compte Cloudflare est à 5 crons sur 5 : ne pas ajouter de ligne, élargir celle-ci.
 [triggers]
-crons = ["0 8,9 * * FRI"]
+crons = ["0 8,9 * * *"]
 
 # Variables NON secrètes. Secrets à poser : DISCORD_PUBLIC_KEY, DISCORD_TOKEN, TEST_KEY
 [vars]
@@ -82,3 +84,15 @@ SAS_RECRUIT_CHANNEL_ID = "1396076065817886851"
 SAS_PING = "804699000628445185"
 # Rôles hors clan qui peuvent encore utiliser les boutons du panneau (Légionnaires, AMI).
 SAS_OPEN_ROLE_IDS = "804626167708516383,1420097617039200287"
+# Pseudos alignés sur le jeu (src/pseudos.js) : "pseudo en jeu [TAG]".
+# Clans suivis : TAG:id du clan Wargaming:id du rôle Soldats, séparés par des virgules.
+PSEUDO_CLANS = "GR0UT:500165786:1411354662325588018,GR0WT:500152818:1578503447001571358,GR0VT:500135793:1411355366494703708,GR0UF:500168264:1480184727611768934"
+PSEUDO_GUILD_ID = "804620829471801354"
+# Salon du rapport du lundi (✪-Gestion-Communauté)
+PSEUDO_REPORT_CHANNEL_ID = "1523251103708348546"
+# Renommages par passage (2 passages par jour) : un worker gratuit a droit à 50 appels
+# externes par passage, le reste part au passage suivant.
+PSEUDO_MAX_RENAMES = "30"
+# Tout le rapport, liste des renommages comprise, part dans PSEUDO_REPORT_CHANNEL_ID
+# (décidé le 27/12/2026 ; seule la toute première liste est allée au bureau des officiers).
+# Pour séparer un jour la liste des renommages : PSEUDO_RENAMES_CHANNEL_ID = "<id du salon>".

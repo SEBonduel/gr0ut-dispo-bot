@@ -1,6 +1,7 @@
 /**
  * Enregistre les commandes slash (globales) auprès de Discord : /sondage, /panneau-lu,
- * /stream-ajouter, /stream-retirer, /stream-liste, /panneau-stream, /faq, /panneau-chatbot.
+ * /stream-ajouter, /stream-retirer, /stream-liste, /panneau-stream, /faq, /panneau-chatbot,
+ * /pseudos.
  * Usage : node --env-file=.dev.vars src/register.js
  * (commande globale : propagation jusqu'à ~1h ; relancer si on change la définition)
  */
@@ -83,6 +84,25 @@ const commands = [
     type: 1,
     default_member_permissions: "8",  // Administrateur
     contexts: [0],
+  },
+  // Pseudos alignés sur le jeu (src/pseudos.js) : "Gérer les pseudos"
+  {
+    name: "pseudos",
+    description: "Pseudos Discord alignés sur les pseudos en jeu",
+    type: 1,
+    default_member_permissions: "134217728",  // "Gérer les pseudos"
+    contexts: [0],
+    options: [
+      { type: 1, name: "verifier", description: "Relit les 4 clans et renomme tout de suite ce qui doit l'être" },
+      { type: 1, name: "rapport", description: "Poste maintenant le rapport dans le salon des officiers" },
+      { type: 1, name: "lier", description: "Rattache un membre à son compte en jeu et le renomme",
+        options: [
+          { type: 6, name: "membre", description: "Le membre Discord", required: true },
+          { type: 3, name: "pseudo", description: "Son pseudo exact en jeu", required: true, max_length: 24 },
+        ] },
+      { type: 1, name: "delier", description: "Retire le lien entre un membre et son compte en jeu",
+        options: [{ type: 6, name: "membre", description: "Le membre Discord", required: true }] },
+    ],
   },
 ];
 

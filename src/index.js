@@ -18,13 +18,17 @@
  * Commandes /faq et /panneau-chatbot : chatbot FAQ du salon 🤖Chatbot, avec renvoi aux
  * admins des questions sans réponse (voir src/faq.js).
  *
+ * Commande /pseudos et cron quotidien : pseudos Discord alignés sur les pseudos en jeu
+ * des 4 clans, rapport le lundi (voir src/pseudos.js).
+ *
  * Secrets (wrangler secret put ...):
  *   DISCORD_PUBLIC_KEY, DISCORD_TOKEN, TEST_KEY,
  *   TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, TWITCH_EVENTSUB_SECRET
  * Vars (wrangler.toml): DISCORD_APP_ID, DISPO_CHANNEL_ID, LU_ROLE_IDS, LU_GROUPS,
  *   LU_SUB_ROLE_ID, LU_SUB_CHANNEL_IDS, LU_CONTACT, STREAM_CHANNEL_ID, STREAM_PING,
  *   STREAM_ROLE_IDS, STREAMER_ROLE_ID, CHATBOT_CHANNEL_ID, CHATBOT_ADMIN_CHANNEL_ID,
- *   CHATBOT_PING, CHATBOT_THRESHOLD, SAS_* (sas d'entrée, src/sas.js)
+ *   CHATBOT_PING, CHATBOT_THRESHOLD, SAS_* (sas d'entrée, src/sas.js),
+ *   PSEUDO_* (pseudos, src/pseudos.js)
  * Bindings : KV DISPO, Workers AI AI
  */
 
@@ -37,6 +41,7 @@ import { luAnnouncement } from "./lu-annonce.js";
 import { STREAM_COMMANDS, streamCommand, streamComponent, handleTwitchWebhook } from "./stream.js";
 import { FAQ_COMMANDS, faqCommand, faqComponent, maybeRemindPending } from "./faq.js";
 import { sasComponent } from "./sas.js";
+import { PSEUDO_COMMANDS, pseudoCommand, runPseudosCron, syncPseudos, postRenames, postReport } from "./pseudos.js";
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -402,6 +407,10 @@ async function handleInteraction(interaction, env, ctx, origin) {
     if (FAQ_COMMANDS.has(interaction.data?.name)) {
       return faqCommand(interaction, env, ctx);
     }
+    // Commande /pseudos : pseudos alignés sur le jeu (src/pseudos.js).
+    if (PSEUDO_COMMANDS.has(interaction.data?.name)) {
+      return pseudoCommand(interaction, env, ctx);
+    }
     // Commande /sondage : poste un sondage de dispo à la demande.
     if (interaction.data?.name === "sondage") {
       const dateKey = interaction.id; // identifiant unique de ce sondage
@@ -475,11 +484,31 @@ export default {
       return handleTwitchWebhook(request, env, ctx);
     }
 
+    // Passage manuel de la synchro des pseudos (test, rattrapage) : en-tête x-pseudo-key =
+    // secret PSEUDO_KEY ; ?max=N renommages (0 par défaut : relève et rattache seulement).
+    if (url.pathname === "/pseudos/run" && request.method === "POST") {
+      if (!env.PSEUDO_KEY || request.headers.get("x-pseudo-key") !== env.PSEUDO_KEY) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const max = Math.min(30, Math.max(0, parseInt(url.searchParams.get("max") || "0", 10) || 0));
+      try {
+        const res = await syncPseudos(env, { max });
+        // ?annonce=1 : poste la liste des renommages du journal dans son salon et le vide.
+        const posted = url.searchParams.get("annonce") === "1" ? await postRenames(env) : null;
+        // ?rapport=1 : poste le rapport complet tout de suite (sans vider le journal).
+        const report = url.searchParams.get("rapport") === "1" ? await postReport(env, res) : null;
+        return json({ ok: true, posted, report, done: res.done, failed: res.failed, pending: res.pending,
+          linked: res.plan.linked, unknown: res.plan.unknown.length });
+      } catch (e) {
+        return json({ ok: false, error: String(e.message || e) }, 500);
+      }
+    }
+
     return new Response("GR0UT dispo bot OK", { status: 200 });
   },
 
-  // Cron : vendredi 08:00 et 09:00 UTC (= 10h Paris été/hiver). La garde interne
-  // (vendredi 10h Paris + verrou KV) garantit un envoi unique.
+  // Cron : tous les jours 08:00 et 09:00 UTC (= 10h Paris été/hiver). Sondage et rappel :
+  // la garde interne (vendredi 10h Paris + verrou KV) garantit un envoi unique.
   async scheduled(event, env, ctx) {
     // Battement de cœur : trace chaque déclenchement de cron (diagnostic).
     try {
@@ -489,5 +518,7 @@ export default {
     await maybeSendDispoPoll(env);
     // Même créneau : rappel aux admins des questions du chatbot restées sans réponse.
     try { await maybeRemindPending(env); } catch (e) { /* ne doit pas gêner le sondage */ }
+    // Pseudos : synchro à chaque tick, rapport le lundi (les erreurs vont dans pseudo:last).
+    await runPseudosCron(env);
   },
 };

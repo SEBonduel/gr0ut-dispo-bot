@@ -217,3 +217,41 @@ node src/faq-import.js questions.txt --remplacer  # remplace toute la FAQ
 - Pour restreindre qui peut lancer `/sondage` : *Paramètres du serveur →
   Intégrations → (le bot) → Permissions des commandes*.
 - Le ping `@everyone` nécessite la permission *Mentionner @everyone* pour le bot.
+
+## Pseudos alignés sur le jeu
+
+Règle du serveur : un membre d'un des 4 clans s'appelle `pseudo en jeu [TAG]` (un seul
+espace, TAG avec un zéro : `GR0UT`, pas `GROUT`). Le code est dans `src/pseudos.js`.
+
+- **Deux fois par jour** (08:00 et 09:00 UTC, le cron unique du worker), le bot relit
+  l'effectif des 4 clans chez Wargaming et le garde dans KV avec l'id de compte de chaque
+  joueur : un joueur qui se renomme en jeu ou change de clan est suivi.
+- Il **rattache** chaque membre Discord à son compte en jeu (pseudo identique, ou identique
+  aux majuscules, tirets et O/0 près) et garde ce lien. Seuls les membres qui ont un rôle
+  Soldats sont rattachés tout seuls.
+- Il **renomme** ceux qui ne sont pas à la norme, `PSEUDO_MAX_RENAMES` par passage (un
+  worker gratuit a droit à 50 appels externes par passage), la suite au passage suivant.
+- **Le lundi à 10h** (Paris), il poste dans `PSEUDO_REPORT_CHANNEL_ID` ce qu'il a renommé
+  dans la semaine, ce qui a bougé en jeu, et ce qui reste à faire à la main : membres qu'il
+  n'a pas le droit de renommer, rôle Soldats sans compte trouvé dans les clans, joueurs
+  partis qui gardent tag ou rôle, tag sans rôle, rôle Soldats du mauvais clan, doublons.
+- Le rapport liste aussi les joueurs des clans introuvables sur Discord (absents du
+  serveur, ou pseudo trop différent).
+- Tout part dans `PSEUDO_REPORT_CHANNEL_ID` (✪-Gestion-Communauté) ; la var facultative
+  `PSEUDO_RENAMES_CHANNEL_ID` enverrait la liste des renommages dans un autre salon.
+- Il ne touche **jamais aux rôles**.
+
+Commande **`/pseudos`** (réservée à ceux qui ont *Gérer les pseudos*) :
+
+- `/pseudos verifier` : passage immédiat ;
+- `/pseudos rapport` : poste le rapport tout de suite (sans vider le journal de la semaine) ;
+- `/pseudos lier membre pseudo` : rattache à la main un membre dont le pseudo Discord ne
+  ressemble pas à son pseudo en jeu, et le renomme ;
+- `/pseudos delier membre` : retire ce lien.
+
+Essai à blanc, sans rien modifier : `node --env-file=.dev.vars src/pseudos-check.js --tout`.
+
+Le rôle du bot doit rester au-dessus des rôles des membres à renommer ; le propriétaire du
+serveur ne peut jamais être renommé par un bot. L'effectif vient de l'API officielle si le
+secret `WG_APP_ID` est posé, sinon du portail des clans (sans clé). Diagnostic : la clé KV
+`pseudo:last` garde le bilan ou l'erreur du dernier passage.

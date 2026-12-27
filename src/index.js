@@ -41,7 +41,7 @@ import { luAnnouncement } from "./lu-annonce.js";
 import { STREAM_COMMANDS, streamCommand, streamComponent, handleTwitchWebhook } from "./stream.js";
 import { FAQ_COMMANDS, faqCommand, faqComponent, maybeRemindPending } from "./faq.js";
 import { sasComponent } from "./sas.js";
-import { PSEUDO_COMMANDS, pseudoCommand, runPseudosCron, syncPseudos, postRenames, postReport } from "./pseudos.js";
+import { PSEUDO_COMMANDS, pseudoCommand, runPseudosCron, syncPseudos, postRenames, postReport, addAlt, removeAlt, listAlts, linkMember } from "./pseudos.js";
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -499,6 +499,26 @@ export default {
         const report = url.searchParams.get("rapport") === "1" ? await postReport(env, res) : null;
         return json({ ok: true, posted, report, done: res.done, failed: res.failed, pending: res.pending,
           linked: res.plan.linked, unknown: res.plan.unknown.length });
+      } catch (e) {
+        return json({ ok: false, error: String(e.message || e) }, 500);
+      }
+    }
+
+    // Multi-comptes sans passer par Discord (même secret) : corps JSON
+    // { "uid": "<id Discord>", "pseudo": "<pseudo en jeu>" } pour ajouter,
+    // { "retirer": "<pseudo en jeu>" } pour retirer, {} pour lister.
+    if (url.pathname === "/pseudos/multi" && request.method === "POST") {
+      if (!env.PSEUDO_KEY || request.headers.get("x-pseudo-key") !== env.PSEUDO_KEY) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      try {
+        const body = await request.json().catch(() => ({}));
+        // { "lier": "<id Discord>", "pseudo": "<pseudo en jeu>" } : compte principal + renommage.
+        const result = body.lier ? await linkMember({}, env, { name: "lier",
+            options: [{ name: "membre", value: String(body.lier) }, { name: "pseudo", value: body.pseudo }] })
+          : body.retirer ? await removeAlt(env, body.retirer)
+          : body.uid ? await addAlt(env, String(body.uid), body.pseudo) : await listAlts(env);
+        return json({ ok: true, result });
       } catch (e) {
         return json({ ok: false, error: String(e.message || e) }, 500);
       }

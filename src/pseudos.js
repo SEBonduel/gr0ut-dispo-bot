@@ -15,15 +15,21 @@
  *   4. le lundi à 10h (Paris), poste dans PSEUDO_REPORT_CHANNEL_ID ce qu'il a renommé
  *      dans la semaine et ce qui reste à faire à la main.
  *
- * Le bot ne touche jamais aux rôles : il signale seulement les incohérences.
+ * Le bot ne touche jamais aux rôles Soldats : il signale seulement les incohérences.
  *
- * Commande /pseudos (Gérer les pseudos) : verifier, rapport, lier, delier.
+ * Multi-comptes : un membre peut avoir d'autres comptes en jeu que son compte principal
+ * (celui de son pseudo Discord). /pseudos multi-ajouter les rattache à lui (KV pseudo:alts,
+ * par id de compte) et lui donne le rôle PSEUDO_MULTI_ROLE_ID ; ces comptes ne sont alors
+ * plus signalés comme "introuvables sur Discord".
+ *
+ * Commande /pseudos (Gérer les pseudos) : verifier, rapport, lier, delier, multi-ajouter,
+ * multi-retirer, multi-liste.
  *
  * Vars (wrangler.toml) : PSEUDO_CLANS ("TAG:id du clan WG:id du rôle Soldats", séparés par
  *   des virgules), PSEUDO_GUILD_ID, PSEUDO_REPORT_CHANNEL_ID, PSEUDO_RENAMES_CHANNEL_ID
  *   (liste des renommages faits), PSEUDO_MAX_RENAMES.
  * Secret facultatif : WG_APP_ID (API officielle ; sans lui, le bot lit le portail des clans).
- * KV DISPO : pseudo:roster, pseudo:links, pseudo:log, pseudo:wglog, pseudo:reported,
+ * KV DISPO : pseudo:roster, pseudo:links, pseudo:alts ({ idCompte: { u: idDiscord, n: pseudo } }), pseudo:log, pseudo:wglog, pseudo:reported,
  *   pseudo:last.
  */
 
@@ -52,6 +58,7 @@ export function pseudoConfig(env) {
     // 27/12/2026) : tout le rapport part dans le même salon.
     renamesChannel: env.PSEUDO_RENAMES_CHANNEL_ID || env.PSEUDO_REPORT_CHANNEL_ID,
     max: parseInt(env.PSEUDO_MAX_RENAMES || "30", 10),
+    multiRole: (env.PSEUDO_MULTI_ROLE_ID || "").trim(),
   };
 }
 
@@ -136,7 +143,7 @@ function distance(a, b, max) {
  * Compare les membres Discord à l'effectif WG. Ne modifie rien.
  * Renvoie les renommages à faire, les liens trouvés et tout ce qui demande un humain.
  */
-export function planPseudos({ members, roles, ownerId, botId, roster, links, cfg }) {
+export function planPseudos({ members, roles, ownerId, botId, roster, links, alts = {}, cfg }) {
   const pos = new Map(roles.map((r) => [r.id, r.position]));
   const top = (m) => Math.max(0, ...m.roles.map((id) => pos.get(id) || 0));
   const botMember = members.find((m) => m.user.id === botId);
@@ -168,6 +175,13 @@ export function planPseudos({ members, roles, ownerId, botId, roster, links, cfg
   for (const p of people) {
     const acc = links[p.uid];
     if (acc && !claimed.has(acc)) { claimed.set(acc, p.uid); account.set(p.uid, acc); }
+  }
+  // Multi-comptes déclarés : réservés à leur propriétaire, personne d'autre n'y est rattaché.
+  out.alts = 0;
+  for (const [acc, a] of Object.entries(alts)) {
+    if (claimed.has(acc)) continue;
+    claimed.set(acc, a.u);
+    if (roster[acc]) out.alts++;
   }
   // 2. Pseudo identique (aux majuscules près).
   for (const p of people) {
@@ -310,8 +324,8 @@ export async function syncPseudos(env, { max } = {}) {
   await env.DISPO.put("pseudo:roster", JSON.stringify({ at, players: roster }));
 
   const guild = await fetchGuild(env, cfg);
-  const links = await load(env, "pseudo:links", {});
-  const plan = planPseudos({ ...guild, roster, links, cfg });
+  const [links, alts] = await Promise.all([load(env, "pseudo:links", {}), load(env, "pseudo:alts", {})]);
+  const plan = planPseudos({ ...guild, roster, links, alts, cfg });
   if (Object.keys(plan.newLinks).length) {
     await env.DISPO.put("pseudo:links", JSON.stringify({ ...links, ...plan.newLinks }));
   }
@@ -363,7 +377,7 @@ export async function postRenames(env) {
   const cfg = pseudoConfig(env);
   const log = await load(env, "pseudo:log", []);
   if (!log.length) return { ok: true, messages: 0 };
-  const empty = { missing: [], blocked: [], unknown: [], left: [], orphanTag: [], noRole: [], roleFix: [], duplicates: [], linked: 0 };
+  const empty = { alts: 0, missing: [], blocked: [], unknown: [], left: [], orphanTag: [], noRole: [], roleFix: [], duplicates: [], linked: 0 };
   const messages = buildReport({ cfg, plan: empty, done: [], failed: [], pending: 0 }, log, [])
     .filter((m) => m.embeds[0].title.startsWith(RENAMED_TITLE));
   for (const msg of messages) {
@@ -418,7 +432,8 @@ export function buildReport(res, log, wglog) {
       "Norme : `pseudo en jeu [TAG]`, un seul espace, TAG avec un zéro.",
       `**${log.length}** renommé(s) par le bot, **${todo}** point(s) à traiter à la main` +
         (res.pending ? `, **${res.pending}** renommage(s) en attente du prochain passage` : "") + ".",
-      `${plan.linked} membres rattachés à leur compte en jeu.`,
+      `${plan.linked} membres rattachés à leur compte en jeu` +
+        (plan.alts ? `, ${plan.alts} multi-compte(s) connus (\`/pseudos multi-liste\`).` : "."),
     ].join("\n"),
     color: todo ? 0xe67e22 : 0x2ecc71,
   }];
@@ -512,7 +527,7 @@ function summary(res) {
   return lines.join("\n");
 }
 
-async function linkMember(i, env, sub) {
+export async function linkMember(i, env, sub) {
   const cfg = pseudoConfig(env);
   const opt = (name) => sub.options?.find((o) => o.name === name)?.value;
   const uid = opt("membre");
@@ -538,10 +553,69 @@ async function linkMember(i, env, sub) {
     return `🔗 <@${uid}> est rattaché à ${code(who.n)}, mais je n'ai pas pu le renommer (${status}) : ` +
       `à renommer à la main en ${code(to)}.`;
   }
-  const m = i.data.resolved?.members?.[uid], u = i.data.resolved?.users?.[uid];
+  const m = i.data?.resolved?.members?.[uid], u = i.data?.resolved?.users?.[uid];
   const from = m?.nick || u?.global_name || u?.username || "?";
   if (from !== to) await appendLog(env, "pseudo:log", [{ at: new Date().toISOString(), uid, from, to, why: "lien manuel" }]);
   return `🔗 <@${uid}> est rattaché à ${code(who.n)} et s'appelle maintenant ${code(to)}.`;
+}
+
+// --- Multi-comptes -----------------------------------------------------------------
+
+/** Rattache un compte en jeu secondaire à un membre et lui donne le rôle Multi compte. */
+export async function addAlt(env, uid, pseudo) {
+  const cfg = pseudoConfig(env);
+  const wanted = String(pseudo || "").trim().toLowerCase();
+  const roster = (await load(env, "pseudo:roster", null))?.players || await fetchRoster(env, cfg);
+  const found = Object.entries(roster).find(([, p]) => p.n.toLowerCase() === wanted);
+  if (!found) return `❌ ${code(pseudo)} n'est dans aucun des clans suivis (${cfg.clans.map((c) => c.tag).join(", ")}).`;
+  const [acc, who] = found;
+  const [links, alts] = await Promise.all([load(env, "pseudo:links", {}), load(env, "pseudo:alts", {})]);
+  if (links[uid] === acc) return `❌ ${code(who.n)} est le compte principal de <@${uid}> (celui de son pseudo Discord).`;
+  const main = Object.entries(links).find(([, a]) => a === acc);
+  if (main) return `❌ ${code(who.n)} est le compte principal de <@${main[0]}> : utilise d'abord \`/pseudos delier\`.`;
+  if (alts[acc] && alts[acc].u !== uid) return `❌ ${code(who.n)} est déjà un multi-compte de <@${alts[acc].u}>.`;
+  alts[acc] = { u: uid, n: who.n };
+  await env.DISPO.put("pseudo:alts", JSON.stringify(alts));
+  let role = "";
+  if (cfg.multiRole) {
+    const r = await bot(env, "PUT", `/guilds/${cfg.guild}/members/${uid}/roles/${cfg.multiRole}`, null,
+      "Multi-compte déclaré");
+    role = r.ok ? ` Rôle <@&${cfg.multiRole}> donné.` : ` ⚠️ Rôle <@&${cfg.multiRole}> non donné (${r.status}).`;
+  }
+  return `🔗 ${code(who.n)} [${who.t}] est noté comme multi-compte de <@${uid}>.${role}`;
+}
+
+/** Oublie un multi-compte ; retire le rôle si c'était le dernier du membre. */
+export async function removeAlt(env, pseudo) {
+  const cfg = pseudoConfig(env);
+  const wanted = String(pseudo || "").trim().toLowerCase();
+  const roster = (await load(env, "pseudo:roster", null))?.players || {};
+  const alts = await load(env, "pseudo:alts", {});
+  const acc = Object.keys(alts).find((id) => (roster[id]?.n || alts[id].n).toLowerCase() === wanted);
+  if (!acc) return `❌ ${code(pseudo)} n'est pas un multi-compte connu.`;
+  const { u: uid } = alts[acc];
+  delete alts[acc];
+  await env.DISPO.put("pseudo:alts", JSON.stringify(alts));
+  let role = "";
+  if (cfg.multiRole && !Object.values(alts).some((a) => a.u === uid)) {
+    const r = await bot(env, "DELETE", `/guilds/${cfg.guild}/members/${uid}/roles/${cfg.multiRole}`, null,
+      "Plus de multi-compte déclaré");
+    role = r.ok ? ` Rôle <@&${cfg.multiRole}> retiré.` : "";
+  }
+  return `${code(pseudo)} n'est plus un multi-compte de <@${uid}>.${role}`;
+}
+
+/** Liste des multi-comptes, par membre. */
+export async function listAlts(env) {
+  const roster = (await load(env, "pseudo:roster", null))?.players || {};
+  const alts = await load(env, "pseudo:alts", {});
+  const by = {};
+  for (const [acc, a] of Object.entries(alts)) {
+    const p = roster[acc];
+    (by[a.u] ||= []).push(p ? `${code(p.n)} [${p.t}]` : `${code(a.n)} (hors des clans)`);
+  }
+  const lines = Object.entries(by).map(([uid, list]) => `<@${uid}> : ${list.join(", ")}`);
+  return lines.length ? `**Multi-comptes connus (${Object.keys(alts).length})**\n${lines.join("\n")}` : "Aucun multi-compte déclaré.";
 }
 
 export function pseudoCommand(i, env, ctx) {
@@ -553,7 +627,11 @@ export function pseudoCommand(i, env, ctx) {
   ctx.waitUntil((async () => {
     let content;
     try {
+      const opt = (name) => sub.options?.find((o) => o.name === name)?.value;
       if (sub.name === "lier" || sub.name === "delier") content = await linkMember(i, env, sub);
+      else if (sub.name === "multi-ajouter") content = await addAlt(env, opt("membre"), opt("pseudo"));
+      else if (sub.name === "multi-retirer") content = await removeAlt(env, opt("pseudo"));
+      else if (sub.name === "multi-liste") content = await listAlts(env);
       else {
         const res = await syncPseudos(env, sub.name === "rapport" ? { max: 20 } : {});
         content = summary(res);

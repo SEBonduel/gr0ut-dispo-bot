@@ -247,7 +247,11 @@ Commande **`/pseudos`** (réservée à ceux qui ont *Gérer les pseudos*) :
 - `/pseudos rapport` : poste le rapport tout de suite (sans vider le journal de la semaine) ;
 - `/pseudos lier membre pseudo` : rattache à la main un membre dont le pseudo Discord ne
   ressemble pas à son pseudo en jeu, et le renomme ;
-- `/pseudos delier membre` : retire ce lien.
+- `/pseudos delier membre` : retire ce lien ;
+- `/pseudos multi-ajouter membre pseudo` : note un autre compte en jeu du membre (multi-compte)
+  et lui donne le rôle `PSEUDO_MULTI_ROLE_ID` ; ce compte n'est alors plus signalé comme
+  introuvable sur Discord. Le pseudo Discord reste celui du compte principal ;
+- `/pseudos multi-retirer pseudo` et `/pseudos multi-liste`.
 
 Essai à blanc, sans rien modifier : `node --env-file=.dev.vars src/pseudos-check.js --tout`.
 

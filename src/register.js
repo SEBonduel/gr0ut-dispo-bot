@@ -102,6 +102,14 @@ const commands = [
         ] },
       { type: 1, name: "delier", description: "Retire le lien entre un membre et son compte en jeu",
         options: [{ type: 6, name: "membre", description: "Le membre Discord", required: true }] },
+      { type: 1, name: "multi-ajouter", description: "Note un autre compte en jeu d'un membre et lui donne le rôle Multi compte",
+        options: [
+          { type: 6, name: "membre", description: "Le membre Discord à qui appartient le compte", required: true },
+          { type: 3, name: "pseudo", description: "Pseudo exact du multi-compte en jeu", required: true, max_length: 24 },
+        ] },
+      { type: 1, name: "multi-retirer", description: "Oublie un multi-compte",
+        options: [{ type: 3, name: "pseudo", description: "Pseudo exact du multi-compte en jeu", required: true, max_length: 24 }] },
+      { type: 1, name: "multi-liste", description: "Liste les multi-comptes connus et leur propriétaire" },
     ],
   },
 ];

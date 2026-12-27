@@ -40,7 +40,7 @@ import {
 import { luAnnouncement } from "./lu-annonce.js";
 import { STREAM_COMMANDS, streamCommand, streamComponent, handleTwitchWebhook } from "./stream.js";
 import { FAQ_COMMANDS, faqCommand, faqComponent, maybeRemindPending } from "./faq.js";
-import { sasComponent } from "./sas.js";
+import { sasComponent, kickStaleWaiting } from "./sas.js";
 import { PSEUDO_COMMANDS, pseudoCommand, runPseudosCron, syncPseudos, postRenames, postReport, addAlt, removeAlt, listAlts, linkMember } from "./pseudos.js";
 
 const json = (data, status = 200) =>
@@ -543,6 +543,14 @@ export default {
     // Même créneau : rappel aux admins des questions du chatbot restées sans réponse.
     try { await maybeRemindPending(env); } catch (e) { /* ne doit pas gêner le sondage */ }
     // Pseudos : synchro à chaque tick, rapport le lundi (les erreurs vont dans pseudo:last).
-    await runPseudosCron(env);
+    // Dans le même passage : expulsion des "En attente" restés trop longtemps (src/sas.js),
+    // avec la liste des membres déjà lue par la synchro.
+    let kicked = false;
+    const res = await runPseudosCron(env, async (r) => {
+      kicked = true;
+      await kickStaleWaiting(env, r.members, 45 - r.used);
+    });
+    // Synchro en panne (Wargaming injoignable...) : le sas tourne quand même.
+    if (!res && !kicked) { try { await kickStaleWaiting(env, null, 30); } catch (e) { /* prochain tick */ } }
   },
 };

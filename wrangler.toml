@@ -82,6 +82,15 @@ SAS_CANDIDATE_ROLE_ID = "1582079134102855730"
 SAS_LEGION_ROLE_ID = "804626167708516383"
 SAS_RECRUIT_CHANNEL_ID = "1396076065817886851"
 SAS_PING = "804699000628445185"
+# Expulsion automatique des membres dont "En attente" est le seul rôle depuis SAS_KICK_DAYS
+# jours ("" ou "0" = désactivé). Le délai part de l'arrivée sur le serveur.
+SAS_KICK_DAYS = "15"
+# TEMPORAIRE : les membres arrivés avant cette date sont comptés à partir d'elle (ceux qui
+# avaient déjà le rôle le 27/12/2026 partent donc le 11/01/2027 si rien ne change).
+# À retirer une fois cette vague passée.
+SAS_KICK_START = "2026-12-27"
+# Expulsions par passage au plus (2 passages par jour, limite d'appels du worker gratuit).
+SAS_KICK_MAX = "25"
 # Rôles hors clan qui peuvent encore utiliser les boutons du panneau (Légionnaires, AMI).
 SAS_OPEN_ROLE_IDS = "804626167708516383,1420097617039200287"
 # Pseudos alignés sur le jeu (src/pseudos.js) : "pseudo en jeu [TAG]".

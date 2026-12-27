@@ -6,12 +6,13 @@
  * Usage : node --env-file=.dev.vars src/pseudos-check.js [--tout]
  */
 import fs from "node:fs";
+import { staleWaiting } from "./sas.js";
 import { pseudoConfig, fetchRoster, fetchGuild, planPseudos } from "./pseudos.js";
 
 // Les vars du worker (PSEUDO_*) sont lues dans wrangler.toml.
 const toml = fs.readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
 const env = { ...process.env };
-for (const [, k, v] of toml.matchAll(/^(PSEUDO_\w+|DISCORD_APP_ID)\s*=\s*"([^"]*)"/gm)) env[k] ??= v;
+for (const [, k, v] of toml.matchAll(/^(PSEUDO_\w+|SAS_\w+|DISCORD_APP_ID)\s*=\s*"([^"]*)"/gm)) env[k] ??= v;
 
 const cfg = pseudoConfig(env);
 const roster = await fetchRoster(env, cfg);
@@ -33,3 +34,10 @@ show("En jeu dans un clan, sans rôle Soldats", plan.noRole, (e) => `${e.display
 show("Rôle différent du clan en jeu", plan.roleFix, (e) => `${e.name} [${e.tag}] a {${e.has}}`);
 show("Dans un clan en jeu, introuvable sur Discord", plan.missing, (e) => `${e.name} [${e.tag}]`);
 show("Doublons", plan.duplicates, (e) => `${e.display} : ${e.name}`);
+
+// Sas : qui sera expulsé, et quand (rien n'est fait ici).
+const waiting = staleWaiting(guild.members, env);
+const byDay = {};
+for (const w of waiting) { const d = new Date(w.due).toISOString().slice(0, 10); byDay[d] = (byDay[d] || 0) + 1; }
+console.log(`\n## Sas : "En attente" comme seul rôle (${waiting.length}), expulsion prévue le`);
+for (const [d, n] of Object.entries(byDay)) console.log(`  ${d} : ${n}${Date.parse(d) <= Date.now() ? "  <= dès le prochain passage" : ""}`);

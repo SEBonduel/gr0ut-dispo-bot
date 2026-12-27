@@ -264,3 +264,12 @@ Le rôle du bot doit rester au-dessus des rôles des membres à renommer ; le pr
 serveur ne peut jamais être renommé par un bot. L'effectif vient de l'API officielle si le
 secret `WG_APP_ID` est posé, sinon du portail des clans (sans clé). Diagnostic : la clé KV
 `pseudo:last` garde le bilan ou l'erreur du dernier passage.
+
+## Sas : expulsion des « En attente »
+
+Un membre dont « En attente » est le seul rôle depuis `SAS_KICK_DAYS` jours (15) est expulsé
+automatiquement au passage quotidien (`src/sas.js`). Ce n'est pas un bannissement. Le délai
+part de son arrivée ; pour ceux qui étaient déjà là, il part de `SAS_KICK_START` (var
+temporaire). Un membre qui a un autre rôle, ou une demande en cours sur le panneau, n'est
+jamais expulsé. Au plus `SAS_KICK_MAX` expulsions par passage ; la liste part dans le rapport
+du lundi. `node --env-file=.dev.vars src/pseudos-check.js` affiche le calendrier prévu.

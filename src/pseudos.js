@@ -385,7 +385,7 @@ export async function syncPseudos(env, { max, maxRoles } = {}) {
   const pending = plan.renames.length - done.length - failed.length;
   await env.DISPO.put("pseudo:last", JSON.stringify({ at, ok: true, players: Object.keys(roster).length,
     linked: plan.linked, renamed: done.length, failed: failed.length, pending }));
-  return { cfg, plan, done, failed, pending, roleDone };
+  return { cfg, plan, done, failed, pending, roleDone, members: guild.members };
 }
 
 const todoCount = (res) => res.plan.blocked.length + res.failed.length + res.plan.unknown.length +
@@ -438,7 +438,10 @@ export function buildReport(res, log, wglog, updatedAt = null) {
   const section = (title, lines, note, count = lines.length) => { if (lines.length) sections.push({ title, lines, note, count }); };
 
   section(RENAMED_TITLE,
-    log.filter((e) => !e.role).map((e) => `<@${e.uid}> : ${code(e.from)} → ${code(e.to)}`));
+    log.filter((e) => !e.role && !e.kick).map((e) => `<@${e.uid}> : ${code(e.from)} → ${code(e.to)}`));
+  section("🥾 Expulsés : « En attente » depuis trop longtemps, sans autre rôle",
+    log.filter((e) => e.kick).map((e) => `${code(e.name)} (<@${e.uid}>), arrivé le ${String(e.joined).slice(0, 10).split("-").reverse().join("/")}`),
+    "Expulsion, pas bannissement : la personne peut revenir avec une invitation.");
   section("✅ Rôles Soldats corrigés par le bot",
     log.filter((e) => e.role).map((e) => `<@${e.uid}> ${code(e.name)} : ${soldats(e.from)} → ${soldats(e.to)}`));
   section("✋ À renommer à la main (le bot n'a pas le droit : rôle au-dessus du sien ou propriétaire)",
@@ -477,7 +480,7 @@ export function buildReport(res, log, wglog, updatedAt = null) {
       ...(updatedAt ? [`🔄 **Mis à jour le ${new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris",
         day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(updatedAt)}** (\`/pseudos actualiser\`)`] : []),
       "Norme : `pseudo en jeu [TAG]`, un seul espace, TAG avec un zéro.",
-      `**${log.filter((e) => !e.role).length}** renommé(s) par le bot, **${todo}** point(s) à traiter à la main` +
+      `**${log.filter((e) => !e.role && !e.kick).length}** renommé(s) par le bot, **${todo}** point(s) à traiter à la main` +
         (res.pending ? `, **${res.pending}** renommage(s) en attente du prochain passage` : "") + ".",
       `${plan.linked} membres rattachés à leur compte en jeu` +
         (plan.alts ? `, ${plan.alts} multi-compte(s) connus (\`/pseudos multi-liste\`).` : "."),
@@ -553,7 +556,7 @@ export async function postReport(env, res, { clear = false, update = false } = {
 }
 
 /** Cron (deux ticks par jour) : synchronise à chaque fois ; rapport le lundi à 10h Paris. */
-export async function runPseudosCron(env) {
+export async function runPseudosCron(env, after = null) {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Europe/Paris", weekday: "short", hour: "2-digit", hour12: false,
     day: "2-digit", month: "2-digit", year: "numeric",
@@ -564,6 +567,10 @@ export async function runPseudosCron(env) {
     const cfg = pseudoConfig(env);
     // Le jour du rapport, on renomme un peu moins pour laisser de la place aux messages.
     const res = await syncPseudos(env, { max: reportDay ? Math.min(cfg.max, 12) : cfg.max });
+    // Suite du passage (expulsions du sas) avant le rapport, pour qu'elle y figure, avec ce
+    // qu'il reste des 50 appels externes permis.
+    res.used = 8 + res.done.length + res.failed.length + 2 * res.roleDone.length + (reportDay ? 15 : 0);
+    if (after) { try { await after(res); } catch (e) { /* ne doit pas empêcher le rapport */ } }
     if (!reportDay) return res;
     const dateKey = `${get("year")}-${get("month")}-${get("day")}`;
     if ((await env.DISPO.get("pseudo:reported")) === dateKey) return res;

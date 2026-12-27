@@ -14,6 +14,12 @@
  * Vars (wrangler.toml) : SAS_WAITING_ROLE_ID, SAS_CANDIDATE_ROLE_ID, SAS_LEGION_ROLE_ID,
  *   SAS_RECRUIT_CHANNEL_ID, SAS_PING (id de rôle pingué à chaque demande, ou ""),
  *   SAS_OPEN_ROLE_IDS (rôles hors clan qui gardent l'accès aux boutons : Légionnaires, AMI).
+ * Expulsion automatique (cron quotidien) : un membre dont "En attente" est le seul rôle
+ * depuis SAS_KICK_DAYS jours est expulsé du serveur (pas banni : il peut revenir avec une
+ * invitation). Le délai part de son arrivée, ou de SAS_KICK_START si elle est plus ancienne.
+ * Jamais expulsé : un membre qui a un autre rôle, ou une demande en cours sur le panneau.
+ * Vars : SAS_KICK_DAYS ("" ou "0" = désactivé), SAS_KICK_START (AAAA-MM-JJ), SAS_KICK_MAX.
+ *
  * KV DISPO : sas:req:<uid> = demande en cours (anti-doublon, expire seule).
  */
 
@@ -237,4 +243,66 @@ export async function sasComponent(i, env) {
   if (action === "form") return submit(i, env, kindKey);
   if (action === "ok" || action === "no") return decide(i, env, action, kindKey, uid);
   return ephemeral("Action inconnue.");
+}
+
+// --- Expulsion des "En attente" restés trop longtemps ------------------------------
+
+/** Membres dont "En attente" est le seul rôle, avec la date à laquelle ils seront expulsés. */
+export function staleWaiting(members, env) {
+  const role = env.SAS_WAITING_ROLE_ID, days = parseInt(env.SAS_KICK_DAYS || "0", 10);
+  if (!role || !days) return [];
+  const start = env.SAS_KICK_START ? Date.parse(`${env.SAS_KICK_START}T00:00:00Z`) || 0 : 0;
+  return members
+    .filter((m) => !m.user.bot && m.roles.length === 1 && m.roles[0] === role)
+    .map((m) => ({
+      uid: m.user.id,
+      name: m.nick || m.user.global_name || m.user.username,
+      joined: m.joined_at,
+      due: Math.max(Date.parse(m.joined_at), start) + days * 86400e3,
+    }))
+    .sort((a, b) => a.due - b.due);
+}
+
+/**
+ * Expulse ceux dont le délai est écoulé, au plus `budget` (appels externes encore permis
+ * dans ce passage) et SAS_KICK_MAX. `members` : liste déjà lue par la synchro des pseudos.
+ */
+export async function kickStaleWaiting(env, members, budget = 25) {
+  const guild = env.PSEUDO_GUILD_ID || env.GUILD_ID;
+  if (!guild || !parseInt(env.SAS_KICK_DAYS || "0", 10)) return { due: 0, kicked: 0 };
+  if (!members) {
+    members = [];
+    let after = "0";
+    for (let i = 0; i < 5; i++) {
+      const page = await discord(env, "GET", `/guilds/${guild}/members?limit=1000&after=${after}`);
+      members.push(...page);
+      budget--;
+      if (page.length < 1000) break;
+      after = page[page.length - 1].user.id;
+    }
+  }
+  const now = Date.now();
+  const due = staleWaiting(members, env).filter((x) => x.due <= now);
+  const max = Math.min(parseInt(env.SAS_KICK_MAX || "25", 10), budget);
+  const at = new Date().toISOString(), done = [];
+  for (const x of due) {
+    if (done.length >= max) break;
+    // Une demande en attente d'un recruteur protège le membre.
+    if (await env.DISPO.get(`sas:req:${x.uid}`)) continue;
+    const r = await fetch(`${API}/guilds/${guild}/members/${x.uid}`, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bot ${env.DISCORD_TOKEN}`,
+        "X-Audit-Log-Reason": encodeURIComponent(`En attente depuis plus de ${env.SAS_KICK_DAYS} jours`),
+      },
+    });
+    if (r.status === 204) done.push({ at, kick: true, uid: x.uid, name: x.name, joined: x.joined });
+    else if (r.status === 429) break;
+  }
+  if (done.length) {
+    // Même journal que les pseudos : la liste part dans le rapport du lundi.
+    const log = (await env.DISPO.get("pseudo:log", "json")) || [];
+    await env.DISPO.put("pseudo:log", JSON.stringify([...log, ...done].slice(-400)));
+  }
+  return { due: due.length, kicked: done.length };
 }

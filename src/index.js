@@ -492,13 +492,15 @@ export default {
       }
       const max = Math.min(30, Math.max(0, parseInt(url.searchParams.get("max") || "0", 10) || 0));
       try {
-        const res = await syncPseudos(env, { max });
+        // ?roles=N : corrige aussi les rôles Soldats de N membres (0 par défaut).
+        const maxRoles = Math.min(10, Math.max(0, parseInt(url.searchParams.get("roles") || "0", 10) || 0));
+        const res = await syncPseudos(env, { max, maxRoles });
         // ?annonce=1 : poste la liste des renommages du journal dans son salon et le vide.
         const posted = url.searchParams.get("annonce") === "1" ? await postRenames(env) : null;
         // ?rapport=1 : poste le rapport complet tout de suite (sans vider le journal).
         const report = url.searchParams.get("rapport") === "1" ? await postReport(env, res) : null;
         return json({ ok: true, posted, report, done: res.done, failed: res.failed, pending: res.pending,
-          linked: res.plan.linked, unknown: res.plan.unknown.length });
+          linked: res.plan.linked, unknown: res.plan.unknown.length, roles: res.plan.roleFix, roleDone: res.roleDone });
       } catch (e) {
         return json({ ok: false, error: String(e.message || e) }, 500);
       }

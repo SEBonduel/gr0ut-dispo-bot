@@ -15,7 +15,10 @@
  *   4. le lundi à 10h (Paris), poste dans PSEUDO_REPORT_CHANNEL_ID ce qu'il a renommé
  *      dans la semaine et ce qui reste à faire à la main.
  *
- * Le bot ne touche jamais aux rôles Soldats : il signale seulement les incohérences.
+ * Rôles Soldats : le bot ne les corrige que dans un cas (décidé le 27/12/2026) : le membre
+ * est rattaché à un joueur présent dans un des clans suivis, mais son rôle Soldats est
+ * celui d'un autre clan. Il donne alors le bon rôle et retire l'autre (PSEUDO_MAX_ROLE_FIXES
+ * membres par passage). Joueurs partis ou introuvables : il signale seulement.
  *
  * Multi-comptes : un membre peut avoir d'autres comptes en jeu que son compte principal
  * (celui de son pseudo Discord). /pseudos multi-ajouter les rattache à lui (KV pseudo:alts,
@@ -59,6 +62,7 @@ export function pseudoConfig(env) {
     renamesChannel: env.PSEUDO_RENAMES_CHANNEL_ID || env.PSEUDO_REPORT_CHANNEL_ID,
     max: parseInt(env.PSEUDO_MAX_RENAMES || "30", 10),
     multiRole: (env.PSEUDO_MULTI_ROLE_ID || "").trim(),
+    maxRoles: parseInt(env.PSEUDO_MAX_ROLE_FIXES || "5", 10),
   };
 }
 
@@ -177,11 +181,15 @@ export function planPseudos({ members, roles, ownerId, botId, roster, links, alt
     if (acc && !claimed.has(acc)) { claimed.set(acc, p.uid); account.set(p.uid, acc); }
   }
   // Multi-comptes déclarés : réservés à leur propriétaire, personne d'autre n'y est rattaché.
+  // Le clan d'un multi-compte justifie le rôle Soldats de ce clan chez son propriétaire.
   out.alts = 0;
+  const altTags = new Map();   // membre Discord -> clans de ses multi-comptes
   for (const [acc, a] of Object.entries(alts)) {
     if (claimed.has(acc)) continue;
     claimed.set(acc, a.u);
-    if (roster[acc]) out.alts++;
+    if (!roster[acc]) continue;
+    out.alts++;
+    altTags.set(a.u, [...(altTags.get(a.u) || []), roster[acc].t]);
   }
   // 2. Pseudo identique (aux majuscules près).
   for (const p of people) {
@@ -230,9 +238,11 @@ export function planPseudos({ members, roles, ownerId, botId, roster, links, alt
       const why = norm(p.base) !== norm(who.n) ? "pseudo en jeu"
         : (p.tags.length !== 1 || p.tags[0] !== who.t) ? "tag du clan" : "mise en forme";
       rename(p, `${who.n} [${who.t}]`, why);
-      const extra = p.sold.filter((t) => t !== who.t);
-      if (!p.sold.includes(who.t) || extra.length) {
-        out.roleFix.push({ uid: p.uid, name: who.n, tag: who.t, has: p.sold });
+      const mine = altTags.get(p.uid) || [];
+      const remove = p.sold.filter((t) => t !== who.t && !mine.includes(t));
+      const add = p.sold.includes(who.t) ? [] : [who.t];
+      if (add.length || remove.length) {
+        out.roleFix.push({ uid: p.uid, name: who.n, tag: who.t, has: p.sold, add, remove });
       }
     } else if (acc) {
       // Rattaché à un compte qui n'est plus dans aucun des clans.
@@ -313,7 +323,7 @@ async function appendLog(env, key, entries) {
 }
 
 /** Relève l'effectif WG, rattache, renomme (au plus `max` membres). Renvoie le bilan. */
-export async function syncPseudos(env, { max } = {}) {
+export async function syncPseudos(env, { max, maxRoles } = {}) {
   const cfg = pseudoConfig(env);
   if (!cfg.clans.length || !cfg.guild) throw new Error("PSEUDO_CLANS / PSEUDO_GUILD_ID manquant");
   const at = new Date().toISOString();
@@ -338,11 +348,25 @@ export async function syncPseudos(env, { max } = {}) {
     else failed.push({ ...r, status });
     if (status === 429) break;
   }
-  await appendLog(env, "pseudo:log", done);
+  // Rôles Soldats : bon rôle donné d'abord, mauvais retiré ensuite (jamais sans accès).
+  const roleId = Object.fromEntries(cfg.clans.map((c) => [c.tag, c.roleId]));
+  const roleDone = [];
+  for (const f of plan.roleFix.slice(0, Math.max(0, maxRoles ?? cfg.maxRoles))) {
+    let ok = true;
+    for (const [method, tag] of [...f.add.map((t) => ["PUT", t]), ...f.remove.map((t) => ["DELETE", t])]) {
+      const r = await bot(env, method, `/guilds/${cfg.guild}/members/${f.uid}/roles/${roleId[tag]}`, null,
+        "Rôle Soldats aligné sur le clan en jeu");
+      if (!r.ok) { ok = false; break; }
+    }
+    if (ok) roleDone.push({ at, uid: f.uid, role: true, name: f.name, from: f.has, to: [...f.has.filter((t) => !f.remove.includes(t)), ...f.add] });
+  }
+  const fixed = new Set(roleDone.map((e) => e.uid));
+  plan.roleFix = plan.roleFix.filter((f) => !fixed.has(f.uid));
+  await appendLog(env, "pseudo:log", [...done, ...roleDone]);
   const pending = plan.renames.length - done.length - failed.length;
   await env.DISPO.put("pseudo:last", JSON.stringify({ at, ok: true, players: Object.keys(roster).length,
     linked: plan.linked, renamed: done.length, failed: failed.length, pending }));
-  return { cfg, plan, done, failed, pending };
+  return { cfg, plan, done, failed, pending, roleDone };
 }
 
 const todoCount = (res) => res.plan.blocked.length + res.failed.length + res.plan.unknown.length +
@@ -395,7 +419,9 @@ export function buildReport(res, log, wglog) {
   const section = (title, lines, note, count = lines.length) => { if (lines.length) sections.push({ title, lines, note, count }); };
 
   section(RENAMED_TITLE,
-    log.map((e) => `<@${e.uid}> : ${code(e.from)} → ${code(e.to)}`));
+    log.filter((e) => !e.role).map((e) => `<@${e.uid}> : ${code(e.from)} → ${code(e.to)}`));
+  section("✅ Rôles Soldats corrigés par le bot",
+    log.filter((e) => e.role).map((e) => `<@${e.uid}> ${code(e.name)} : ${soldats(e.from)} → ${soldats(e.to)}`));
   section("✋ À renommer à la main (le bot n'a pas le droit : rôle au-dessus du sien ou propriétaire)",
     [...plan.blocked, ...res.failed].map((e) => `<@${e.uid}> : ${code(e.from)} → ${code(e.to)}`));
   section("❓ Rôle Soldats, mais introuvable dans les 4 clans",
@@ -430,7 +456,7 @@ export function buildReport(res, log, wglog) {
     title: "📋 Pseudos Discord : rapport de la semaine",
     description: [
       "Norme : `pseudo en jeu [TAG]`, un seul espace, TAG avec un zéro.",
-      `**${log.length}** renommé(s) par le bot, **${todo}** point(s) à traiter à la main` +
+      `**${log.filter((e) => !e.role).length}** renommé(s) par le bot, **${todo}** point(s) à traiter à la main` +
         (res.pending ? `, **${res.pending}** renommage(s) en attente du prochain passage` : "") + ".",
       `${plan.linked} membres rattachés à leur compte en jeu` +
         (plan.alts ? `, ${plan.alts} multi-compte(s) connus (\`/pseudos multi-liste\`).` : "."),
@@ -489,7 +515,7 @@ export async function runPseudosCron(env) {
   try {
     const cfg = pseudoConfig(env);
     // Le jour du rapport, on renomme un peu moins pour laisser de la place aux messages.
-    const res = await syncPseudos(env, { max: reportDay ? Math.min(cfg.max, 20) : cfg.max });
+    const res = await syncPseudos(env, { max: reportDay ? Math.min(cfg.max, 12) : cfg.max });
     if (!reportDay) return res;
     const dateKey = `${get("year")}-${get("month")}-${get("day")}`;
     if ((await env.DISPO.get("pseudo:reported")) === dateKey) return res;

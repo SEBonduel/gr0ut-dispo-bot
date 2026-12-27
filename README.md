@@ -239,7 +239,10 @@ espace, TAG avec un zéro : `GR0UT`, pas `GROUT`). Le code est dans `src/pseudos
   serveur, ou pseudo trop différent).
 - Tout part dans `PSEUDO_REPORT_CHANNEL_ID` (✪-Gestion-Communauté) ; la var facultative
   `PSEUDO_RENAMES_CHANNEL_ID` enverrait la liste des renommages dans un autre salon.
-- Il ne touche **jamais aux rôles**.
+- **Rôles Soldats** : il ne les corrige que si le membre est rattaché à un joueur présent
+  dans un des 4 clans et porte le rôle Soldats d'un autre clan (bon rôle donné, mauvais
+  retiré, `PSEUDO_MAX_ROLE_FIXES` membres par passage). Le clan d'un multi-compte justifie
+  son rôle. Joueurs partis ou introuvables : il signale seulement.
 
 Commande **`/pseudos`** (réservée à ceux qui ont *Gérer les pseudos*) :
 

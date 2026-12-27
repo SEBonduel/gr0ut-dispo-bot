@@ -98,3 +98,5 @@ PSEUDO_MAX_RENAMES = "30"
 # Pour séparer un jour la liste des renommages : PSEUDO_RENAMES_CHANNEL_ID = "<id du salon>".
 # Rôle "Multi compte" donné par /pseudos multi-ajouter (créé le 27/12/2026).
 PSEUDO_MULTI_ROLE_ID = "1586771731354361987"
+# Rôles Soldats corrigés par passage (membre présent dans un des clans, rôle d'un autre clan).
+PSEUDO_MAX_ROLE_FIXES = "5"

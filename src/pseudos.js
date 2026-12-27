@@ -25,14 +25,15 @@
  * par id de compte) et lui donne le rôle PSEUDO_MULTI_ROLE_ID ; ces comptes ne sont alors
  * plus signalés comme "introuvables sur Discord".
  *
- * Commande /pseudos (Gérer les pseudos) : verifier, rapport, lier, delier, multi-ajouter,
+ * Commande /pseudos (Gérer les pseudos) : verifier, rapport, actualiser (nouveau passage
+ * + réécriture sur place du dernier rapport publié), lier, delier, multi-ajouter,
  * multi-retirer, multi-liste.
  *
  * Vars (wrangler.toml) : PSEUDO_CLANS ("TAG:id du clan WG:id du rôle Soldats", séparés par
  *   des virgules), PSEUDO_GUILD_ID, PSEUDO_REPORT_CHANNEL_ID, PSEUDO_RENAMES_CHANNEL_ID
  *   (liste des renommages faits), PSEUDO_MAX_RENAMES.
  * Secret facultatif : WG_APP_ID (API officielle ; sans lui, le bot lit le portail des clans).
- * KV DISPO : pseudo:roster, pseudo:links, pseudo:alts ({ idCompte: { u: idDiscord, n: pseudo } }), pseudo:log, pseudo:wglog, pseudo:reported,
+ * KV DISPO : pseudo:report (messages du dernier rapport), pseudo:roster, pseudo:links, pseudo:alts ({ idCompte: { u: idDiscord, n: pseudo } }), pseudo:log, pseudo:wglog, pseudo:reported,
  *   pseudo:last.
  */
 
@@ -277,6 +278,24 @@ const bot = (env, method, path, body, reason) =>
     body: body ? JSON.stringify(body) : undefined,
   });
 
+/** Comme bot(), mais attend quand Discord annonce que le quota de la route est épuisé. */
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+async function paced(env, method, path, body, reason) {
+  let r;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    r = await bot(env, method, path, body, reason);
+    if (r.status !== 429) break;
+    // Quota dépassé : Discord dit combien attendre (quelques secondes en général).
+    const wait = (await r.clone().json().catch(() => ({}))).retry_after || 2;
+    if (wait > 10) break;
+    await sleep(wait * 1000 + 200);
+  }
+  if (r.headers.get("x-ratelimit-remaining") === "0") {
+    await sleep(Math.min(parseFloat(r.headers.get("x-ratelimit-reset-after")) || 1, 6) * 1000 + 100);
+  }
+  return r;
+}
+
 async function getJson(env, path) {
   const r = await bot(env, "GET", path);
   if (!r.ok) throw new Error(`GET ${path} : ${r.status}`);
@@ -354,7 +373,7 @@ export async function syncPseudos(env, { max, maxRoles } = {}) {
   for (const f of plan.roleFix.slice(0, Math.max(0, maxRoles ?? cfg.maxRoles))) {
     let ok = true;
     for (const [method, tag] of [...f.add.map((t) => ["PUT", t]), ...f.remove.map((t) => ["DELETE", t])]) {
-      const r = await bot(env, method, `/guilds/${cfg.guild}/members/${f.uid}/roles/${roleId[tag]}`, null,
+      const r = await paced(env, method, `/guilds/${cfg.guild}/members/${f.uid}/roles/${roleId[tag]}`, null,
         "Rôle Soldats aligné sur le clan en jeu");
       if (!r.ok) { ok = false; break; }
     }
@@ -413,7 +432,7 @@ export async function postRenames(env) {
 }
 
 /** Messages du rapport (un embed par message, découpés sous la limite de Discord). */
-export function buildReport(res, log, wglog) {
+export function buildReport(res, log, wglog, updatedAt = null) {
   const { plan } = res;
   const sections = [];
   const section = (title, lines, note, count = lines.length) => { if (lines.length) sections.push({ title, lines, note, count }); };
@@ -455,6 +474,8 @@ export function buildReport(res, log, wglog) {
   const messages = [{
     title: "📋 Pseudos Discord : rapport de la semaine",
     description: [
+      ...(updatedAt ? [`🔄 **Mis à jour le ${new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris",
+        day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(updatedAt)}** (\`/pseudos actualiser\`)`] : []),
       "Norme : `pseudo en jeu [TAG]`, un seul espace, TAG avec un zéro.",
       `**${log.filter((e) => !e.role).length}** renommé(s) par le bot, **${todo}** point(s) à traiter à la main` +
         (res.pending ? `, **${res.pending}** renommage(s) en attente du prochain passage` : "") + ".",
@@ -484,22 +505,49 @@ export function buildReport(res, log, wglog) {
   return messages.map((embed) => ({ embeds: [embed], allowed_mentions: { parse: [] } }));
 }
 
-/** Poste le rapport ; `clear` vide les journaux de la semaine une fois le rapport parti. */
-export async function postReport(env, res, { clear = false } = {}) {
+/**
+ * Poste le rapport, ou réécrit sur place le dernier rapport publié (`update`).
+ * `clear` vide les journaux de la semaine une fois le rapport parti. Le bot retient dans
+ * pseudo:report les messages du rapport (et les journaux vidés), pour pouvoir le réécrire.
+ */
+export async function postReport(env, res, { clear = false, update = false } = {}) {
   if (!res.cfg.channel) return { ok: false, reason: "PSEUDO_REPORT_CHANNEL_ID manquant" };
-  const [log, wglog] = await Promise.all([load(env, "pseudo:log", []), load(env, "pseudo:wglog", [])]);
-  let messages = buildReport(res, log, wglog);
-  // 12 messages au plus : garde de la marge sous la limite de sous-requêtes du worker.
+  const state = update ? await load(env, "pseudo:report", null) : null;
+  if (update && !state?.ids?.length) return { ok: false, reason: "aucun rapport publié à mettre à jour" };
+  const [curLog, curWg] = await Promise.all([load(env, "pseudo:log", []), load(env, "pseudo:wglog", [])]);
+  // Mise à jour : journaux du rapport d'origine + ce qui s'est passé depuis.
+  const log = [...(state?.log || []), ...curLog], wglog = [...(state?.wglog || []), ...curWg];
+  let messages = buildReport(res, log, wglog, update ? new Date() : null);
+  // 14 messages au plus : garde de la marge sous la limite de sous-requêtes du worker.
   if (messages.length > 14) {
     const cut = messages.length - 13;
     messages = [...messages.slice(0, 13), { content: `… et ${cut} autre(s) bloc(s) : \`/pseudos rapport\` après avoir traité les premiers.` }];
   }
-  for (const msg of messages) {
-    // La liste des renommages va dans son propre salon, le reste dans celui du rapport.
-    const renames = msg.embeds?.[0]?.title?.startsWith(RENAMED_TITLE);
-    const r = await bot(env, "POST", `/channels/${renames ? res.cfg.renamesChannel : res.cfg.channel}/messages`, msg);
+  const ids = [];
+  for (let n = 0; n < messages.length; n++) {
+    const msg = messages[n];
+    const body = { content: msg.content || "", embeds: msg.embeds || [], allowed_mentions: { parse: [] } };
+    // La liste des renommages peut avoir son propre salon (nouveau rapport seulement).
+    const renames = !update && msg.embeds?.[0]?.title?.startsWith(RENAMED_TITLE);
+    const channel = renames ? res.cfg.renamesChannel : (state?.channel || res.cfg.channel);
+    const old = state?.ids[n];
+    let r = old ? await paced(env, "PATCH", `/channels/${old.c}/messages/${old.id}`, body) : null;
+    // Discord limite fort les modifications de messages de plus d'une heure (environ une
+    // par seconde) : on espace pour ne pas gaspiller d'appels en refus.
+    if (old) await sleep(1200);
+    // Pas d'ancien message à cet endroit (ou supprimé depuis) : on en poste un nouveau.
+    if (!r || r.status === 404) r = await paced(env, "POST", `/channels/${channel}/messages`, body);
     if (!r.ok) return { ok: false, status: r.status };
+    ids.push(old && r.url.includes(old.id) ? old : { c: channel, id: (await r.json()).id });
   }
+  // Rapport plus court qu'avant : les anciens messages en trop sont supprimés.
+  for (const old of (state?.ids || []).slice(messages.length)) {
+    await paced(env, "DELETE", `/channels/${old.c}/messages/${old.id}`);
+  }
+  await env.DISPO.put("pseudo:report", JSON.stringify({
+    at: new Date().toISOString(), channel: state?.channel || res.cfg.channel, ids,
+    log: clear ? log : (state?.log || []), wglog: clear ? wglog : (state?.wglog || []),
+  }));
   if (clear) await Promise.all([env.DISPO.delete("pseudo:log"), env.DISPO.delete("pseudo:wglog")]);
   return { ok: true, messages: messages.length };
 }
@@ -659,8 +707,14 @@ export function pseudoCommand(i, env, ctx) {
       else if (sub.name === "multi-retirer") content = await removeAlt(env, opt("pseudo"));
       else if (sub.name === "multi-liste") content = await listAlts(env);
       else {
-        const res = await syncPseudos(env, sub.name === "rapport" ? { max: 20 } : {});
+        const res = await syncPseudos(env, sub.name === "rapport" ? { max: 20 }
+          : sub.name === "actualiser" ? { max: 8, maxRoles: 3 } : {});
         content = summary(res);
+        if (sub.name === "actualiser") {
+          const sent = await postReport(env, res, { update: true });
+          content += sent.ok ? `\n🔄 Rapport mis à jour dans <#${res.cfg.channel}>.`
+            : `\n❌ Rapport non mis à jour (${sent.status || sent.reason}).`;
+        }
         if (sub.name === "rapport") {
           const sent = await postReport(env, res);
           content += sent.ok ? `\n📋 Rapport posté dans <#${res.cfg.channel}>.`

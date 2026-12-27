@@ -248,6 +248,8 @@ Commande **`/pseudos`** (réservée à ceux qui ont *Gérer les pseudos*) :
 
 - `/pseudos verifier` : passage immédiat ;
 - `/pseudos rapport` : poste le rapport tout de suite (sans vider le journal de la semaine) ;
+- `/pseudos actualiser` : nouveau passage, puis réécriture sur place du dernier rapport
+  publié (les messages existants sont modifiés, pas de nouveau rapport) ;
 - `/pseudos lier membre pseudo` : rattache à la main un membre dont le pseudo Discord ne
   ressemble pas à son pseudo en jeu, et le renomme ;
 - `/pseudos delier membre` : retire ce lien ;

@@ -498,7 +498,9 @@ export default {
         // ?annonce=1 : poste la liste des renommages du journal dans son salon et le vide.
         const posted = url.searchParams.get("annonce") === "1" ? await postRenames(env) : null;
         // ?rapport=1 : poste le rapport complet tout de suite (sans vider le journal).
-        const report = url.searchParams.get("rapport") === "1" ? await postReport(env, res) : null;
+        // ?actualiser=1 : réécrit sur place le dernier rapport publié.
+        const report = url.searchParams.get("rapport") === "1" ? await postReport(env, res)
+          : url.searchParams.get("actualiser") === "1" ? await postReport(env, res, { update: true }) : null;
         return json({ ok: true, posted, report, done: res.done, failed: res.failed, pending: res.pending,
           linked: res.plan.linked, unknown: res.plan.unknown.length, roles: res.plan.roleFix, roleDone: res.roleDone });
       } catch (e) {

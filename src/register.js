@@ -95,6 +95,7 @@ const commands = [
     options: [
       { type: 1, name: "verifier", description: "Relit les 4 clans et renomme tout de suite ce qui doit l'être" },
       { type: 1, name: "rapport", description: "Poste maintenant le rapport dans le salon des officiers" },
+      { type: 1, name: "actualiser", description: "Relance un scan et met à jour le dernier rapport publié, sans en poster un nouveau" },
       { type: 1, name: "lier", description: "Rattache un membre à son compte en jeu et le renomme",
         options: [
           { type: 6, name: "membre", description: "Le membre Discord", required: true },
